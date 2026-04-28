@@ -89,6 +89,7 @@ def run(
     corrdiff: CorrDiffTaiwan,
     data: DataSource,
     io: IOBackend,
+    io_input: IOBackend | None = None,
     number_of_samples: int = 1,
 ) -> IOBackend:
     """CorrDiff infernce workflow
@@ -102,7 +103,9 @@ def run(
     data : DataSource
         Data source
     io : IOBackend
-        IO object
+        IO object for CorrDiff output
+    io_input : IOBackend | None, optional
+        If provided, raw GFS input data is written here for comparison, by default None
     number_of_samples : int, optional
         Number of samples to generate, by default 1
 
@@ -127,6 +130,17 @@ def run(
     x, coords = map_coords(x, coords, corrdiff.input_coords())
 
     logger.success(f"Fetched data from {data.__class__.__name__}")
+
+    # Write raw GFS input to separate file if requested
+    # Note: input grid (~0.25 deg) differs from output grid (~3 km) so separate files are needed
+    if io_input is not None:
+        time_vals = coords.get("time", coords.get("batch"))
+        var_coords = OrderedDict(
+            {"time": time_vals, "lat": coords["lat"], "lon": coords["lon"]}
+        )
+        for i, var in enumerate(coords["variable"]):
+            io_input.add_array(var_coords, var, data=x[:, i].cpu())
+        logger.success("Raw GFS input written")
 
     # Set up IO backend
     output_coords = corrdiff.output_coords(corrdiff.input_coords())
@@ -163,7 +177,7 @@ def run(
 
 # %%
 from earth2studio.data import GFS
-from earth2studio.io import ZarrBackend
+from earth2studio.io import NetCDF4Backend
 
 # Create CorrDiff model
 package = CorrDiffTaiwan.load_default_package()
@@ -172,8 +186,10 @@ corrdiff = CorrDiffTaiwan.load_model(package)
 # Create the data source
 data = GFS()
 
-# Create the IO handler, store in memory
-io = ZarrBackend()
+# CorrDiff output (high-res ~3 km grid)
+io = NetCDF4Backend("outputs/corrdiff_output.nc", backend_kwargs={"mode": "w"})
+# Raw GFS input (coarse ~0.25 deg grid) — separate file because grids differ
+io_input = NetCDF4Backend("outputs/gfs_input.nc", backend_kwargs={"mode": "w"})
 
 # %%
 # Execute the Workflow
@@ -187,7 +203,7 @@ io = ZarrBackend()
 # Typhoon Koinu.
 
 # %%
-io = run(["2023-10-04T18:00:00"], corrdiff, data, io, number_of_samples=1)
+io = run(["2023-10-04T18:00:00"], corrdiff, data, io, io_input=io_input, number_of_samples=1)
 
 # %%
 # Post Processing
